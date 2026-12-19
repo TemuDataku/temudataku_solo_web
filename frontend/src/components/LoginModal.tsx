@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import axios from "axios";
+import { Turnstile } from "@marsidev/react-turnstile";
 import {
   Dialog,
   DialogContent,
@@ -71,6 +72,10 @@ export default function LoginModal({
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
 
+  const [captchaRequired, setCaptchaRequired] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaKey, setCaptchaKey] = useState(0);
+
   const router = useRouter();
   const { setCurrentUser } = useAuth();
 
@@ -83,7 +88,10 @@ export default function LoginModal({
       await axios.post(
         `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/auth/login`,
         { email, password },
-        { withCredentials: true },
+        {
+          withCredentials: true,
+          headers: { "x-captcha-token": captchaToken },
+        },
       );
 
       // 2. Fetch user detail dari /me
@@ -141,6 +149,10 @@ export default function LoginModal({
       }, 100);
     } catch (err: any) {
       console.error("Login error:", err);
+      // Token CAPTCHA hanya sekali pakai
+      if (err.response?.data?.captchaRequired) setCaptchaRequired(true);
+      setCaptchaToken("");
+      setCaptchaKey((k) => k + 1);
 
       let msg =
         err.response?.data?.message ||
@@ -253,10 +265,19 @@ export default function LoginModal({
                 </Link>
               </div>
 
+{captchaRequired && (
+                <Turnstile
+                  key={captchaKey}
+                  siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY!}
+                  onSuccess={setCaptchaToken}
+                  onExpire={() => setCaptchaToken("")}
+                />
+              )}
+
               {/* Button submit */}
               <Button
                 type="submit"
-                disabled={loading}
+                disabled={loading || (captchaRequired && !captchaToken)}
                 className="w-full bg-[#0CA678] hover:bg-[#08916C] text-white py-1.5 text-xs"
               >
                 {loading ? "Memproses..." : "Masuk"}

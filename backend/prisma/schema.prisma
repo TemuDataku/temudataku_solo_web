@@ -2793,7 +2793,7 @@ model RedeemCodeAttempt {
 model ReferralCommisions {
   id                String   @id @default(cuid())
   referralCodeId    String
-  transactionId     String   @map("transaction_id")
+  transactionId     String   @unique @map("transaction_id")
   amount            Decimal                      // komisi yang diterima (hasil kalkulasi saat itu)
   
   // Snapshot kondisi saat transaksi — penting untuk audit

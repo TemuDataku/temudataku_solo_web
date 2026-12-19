@@ -1,20 +1,46 @@
 import { z } from "zod";
 
-export const createWithdrawalSchema = z.object({
-  body: z.object({
-    userId: z.string().optional(),
-    type: z.enum(["bank", "eWallet"], {
-      required_error: "Type is required",
-      invalid_type_error: "Type must be either 'bank' or 'eWallet'",
-    }),
-    providerName: z
-      .string()
-      .min(2, "Provider name must be at least 2 characters"),
-    accountNumber: z
-      .string()
-      .min(5, "Account number must be at least 5 characters"),
-    accountName: z.string().optional(),
+const accountFields = {
+  type: z.enum(["bank", "eWallet"], {
+    required_error: "Type is required",
+    invalid_type_error: "Type must be either 'bank' or 'eWallet'",
   }),
+  providerName: z
+    .string()
+    .min(2, "Provider name must be at least 2 characters"),
+  accountNumber: z.string().trim(),
+};
+
+// Rekening bank 8-20 digit, e-wallet 9-15 digit, hanya angka
+const checkAccountNumber = (
+  data: { type: string; accountNumber: string },
+  ctx: z.RefinementCtx,
+) => {
+  const [min, max] = data.type === "bank" ? [8, 20] : [9, 15];
+  const n = data.accountNumber;
+  if (!/^\d+$/.test(n) || n.length < min || n.length > max) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["accountNumber"],
+      message: `Account number must be ${min}-${max} digits`,
+    });
+  }
+};
+
+export const createWithdrawalSchema = z.object({
+  body: z
+    .object({
+      userId: z.string().optional(),
+      ...accountFields,
+      accountName: z.string().optional(),
+      // Kode OTP WhatsApp, wajib untuk non-admin (dicek di middleware)
+      otp: z.string().regex(/^\d{6}$/, "OTP must be 6 digits").optional(),
+    })
+    .superRefine(checkAccountNumber),
+});
+
+export const requestWithdrawalOtpSchema = z.object({
+  body: z.object(accountFields).superRefine(checkAccountNumber),
 });
 
 export const getAllWithdrawalSchema = z.object({

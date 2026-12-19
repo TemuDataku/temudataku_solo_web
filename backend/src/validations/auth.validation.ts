@@ -7,11 +7,13 @@ export const registerSchema = z.object({
     .min(8, "Password must be at least 8 characters")
     .refine(
       (val) =>
-        /[A-Z]/i.test(val) &&
+        /[A-Z]/.test(val) &&
+        /[a-z]/.test(val) &&
         /\d/.test(val) &&
-        /[!@#$%^&*(),.?":{}|<>]/.test(val),
+        /[^A-Za-z0-9]/.test(val),
       {
-        message: "Password must contain letters, numbers, and symbols",
+        message:
+          "Password must contain uppercase, lowercase, numbers, and symbols",
       },
     ),
   fullName: z.string().min(3, "Full name is required"),
@@ -65,11 +67,13 @@ export const resetPasswordSchema = z.object({
     .min(8, "Password must be at least 8 characters")
     .refine(
       (val) =>
-        /[A-Z]/i.test(val) &&
+        /[A-Z]/.test(val) &&
+        /[a-z]/.test(val) &&
         /\d/.test(val) &&
-        /[!@#$%^&*(),.?":{}|<>]/.test(val),
+        /[^A-Za-z0-9]/.test(val),
       {
-        message: "Password must contain letters, numbers, and symbols",
+        message:
+          "Password must contain uppercase, lowercase, numbers, and symbols",
       },
     ),
 });
@@ -81,11 +85,13 @@ export const changePasswordSchema = z.object({
     .min(8, "New password must be at least 8 characters")
     .refine(
       (val) =>
-        /[A-Z]/i.test(val) &&
+        /[A-Z]/.test(val) &&
+        /[a-z]/.test(val) &&
         /\d/.test(val) &&
-        /[!@#$%^&*(),.?":{}|<>]/.test(val),
+        /[^A-Za-z0-9]/.test(val),
       {
-        message: "New password must contain letters, numbers, and symbols",
+        message:
+          "New password must contain uppercase, lowercase, numbers, and symbols",
       },
     ),
 });

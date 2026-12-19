@@ -4,6 +4,7 @@ import { authenticate } from "../middlewares/authenticate.js";
 import { authorizeRoles } from "../middlewares/authorizeRole.js";
 import {
   createWithdrawalSchema,
+  requestWithdrawalOtpSchema,
   deleteWithdrawalSchema,
   exportWithdrawalSchema,
   getAllWithdrawalSchema,
@@ -13,6 +14,11 @@ import {
   getAdminWithdrawalsSchema,
 } from "../validations/withdrawal.validation.js";
 import { validate } from "../middlewares/validate.js";
+import {
+  requestWithdrawalOtp,
+  requireWithdrawalOtp,
+  blockAccountEditForNonAdmin,
+} from "../middlewares/withdrawalOtp.js";
 
 const router = Router();
 
@@ -200,7 +206,46 @@ router.post(
   authenticate,
   authorizeRoles("admin", "affiliator"),
   validate(createWithdrawalSchema),
+  requireWithdrawalOtp,
   WithdrawalController.createWithdrawal
+);
+
+/**
+ * @swagger
+ * /api/withdrawals/otp:
+ *   post:
+ *     summary: Kirim kode OTP WhatsApp untuk menambah rekening (affiliator)
+ *     description: Wajib header x-captcha-token (Cloudflare Turnstile). Kode berlaku 5 menit dan terikat ke rekening yang dikirim.
+ *     tags: [Withdrawal]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [type, providerName, accountNumber]
+ *             properties:
+ *               type: { type: string, enum: [bank, eWallet] }
+ *               providerName: { type: string, example: BCA }
+ *               accountNumber: { type: string, example: "1234567890" }
+ *     responses:
+ *       200:
+ *         description: Kode dikirim
+ *       400:
+ *         description: Nomor WhatsApp belum valid (code PHONE_REQUIRED)
+ *       403:
+ *         description: CAPTCHA tidak valid
+ *       429:
+ *         description: Terlalu sering meminta kode
+ */
+router.post(
+  "/otp",
+  authenticate,
+  authorizeRoles("affiliator"),
+  validate(requestWithdrawalOtpSchema),
+  requestWithdrawalOtp
 );
 
 /**
@@ -227,7 +272,7 @@ router.post(
  *         application/json:
  *           schema:
  *             type: object
- *             description: Field yang ingin diupdate (boleh sebagian saja, minimal 1 field)
+ *             description: Field yang ingin diupdate (boleh sebagian saja, minimal 1 field). Affiliator hanya boleh mengubah isActive.
  *             properties:
  *               type:
  *                 type: string
@@ -290,6 +335,7 @@ router.put(
   "/:id",
   authenticate,
   authorizeRoles("admin", "affiliator"),
+  blockAccountEditForNonAdmin,
   validate(updateWithdrawalSchema),
   WithdrawalController.updateWithdrawal
 );

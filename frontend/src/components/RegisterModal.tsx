@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Eye, EyeOff } from "lucide-react";
 import Image from "next/image";
 import axios from "axios";
+import { Turnstile } from "@marsidev/react-turnstile";
 import { toast } from "sonner";
 import { GoogleLogin } from "@react-oauth/google";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
@@ -77,12 +78,28 @@ export default function RegisterModal({
   const [registerConfirmPassword, setRegisterConfirmPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [loading, setLoading] = useState(false);
+  const [captchaRequired, setCaptchaRequired] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaKey, setCaptchaKey] = useState(0);
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (registerPassword !== registerConfirmPassword) {
       toast.error("Password dan konfirmasi password tidak cocok");
+      return;
+    }
+
+    // Aturan password: min 8 karakter, huruf besar, huruf kecil, angka, simbol
+    if (
+      registerPassword.length < 8 ||
+      !/^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/.test(
+        registerPassword,
+      )
+    ) {
+      toast.error(
+        "Password minimal 8 karakter dan harus ada huruf besar, huruf kecil, angka, dan simbol",
+      );
       return;
     }
 
@@ -102,7 +119,12 @@ export default function RegisterModal({
       const res = await axios.post(
         `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/auth/register`,
         formData,
-        { headers: { "Content-Type": "multipart/form-data" } },
+        {
+          headers: {
+            "Content-Type": "multipart/form-data",
+            "x-captcha-token": captchaToken,
+          },
+        },
       );
 
       const { status, message } = res.data;
@@ -123,6 +145,10 @@ export default function RegisterModal({
       setIsOpen(false);
     } catch (err: any) {
       console.error(err);
+      // Token CAPTCHA hanya sekali pakai
+      if (err.response?.data?.captchaRequired) setCaptchaRequired(true);
+      setCaptchaToken("");
+      setCaptchaKey((k) => k + 1);
 
       const msg =
         err.response?.data?.message ??
@@ -231,6 +257,10 @@ export default function RegisterModal({
                     )}
                   </button>
                 </div>
+                <p className="text-[10px] text-gray-400 mt-1">
+                  Minimal 8 karakter, harus ada huruf besar, huruf kecil, angka,
+                  dan simbol
+                </p>
               </div>
 
               <div>
@@ -260,9 +290,18 @@ export default function RegisterModal({
                 </div>
               </div>
 
+              {captchaRequired && (
+                <Turnstile
+                  key={captchaKey}
+                  siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY!}
+                  onSuccess={setCaptchaToken}
+                  onExpire={() => setCaptchaToken("")}
+                />
+              )}
+
               <Button
                 type="submit"
-                disabled={loading}
+                disabled={loading || (captchaRequired && !captchaToken)}
                 className="w-full bg-[#0CA678] hover:bg-[#08916C] text-white py-1.5 text-xs"
               >
                 {loading ? "Mendaftar..." : "Daftar"}

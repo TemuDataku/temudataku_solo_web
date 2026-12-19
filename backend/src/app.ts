@@ -79,7 +79,7 @@ app.use(express.urlencoded({ extended: true })); // Parsing data URL-encode
 app.use(cookieParser());
 app.use(cors(corsOptions));
 
-app.set("trust proxy", true);
+app.set("trust proxy", 2);
 
 // Testing
 app.get("/", (req, res) => {

@@ -8,6 +8,7 @@ import {
   exportWithdrawal,
   toggleWithdrawalStatus,
   getAdminWithdrawals,
+  countOtherUsersWithAccount,
 } from "../services/withdrawal.service.js";
 import {
   AuthenticatedRequest,
@@ -15,6 +16,8 @@ import {
 } from "../middlewares/authenticate.js";
 import { format as formatDate, subDays } from "date-fns";
 import { logActivity } from "../utils/logActivtiy.js";
+import { sendAlert } from "../middlewares/loginProtection.js";
+import { getUsableAt } from "../utils/withdrawalCooling.js";
 
 export const getAllWithdrawal = async (
   req: AuthenticatedRequestWithdrawal,
@@ -32,7 +35,10 @@ export const getAllWithdrawal = async (
 
     res.json({
       success: true,
-      data: result.items,
+      data: result.items.map((m) => ({
+        ...m,
+        usableAt: getUsableAt(m.createdAt),
+      })),
       pagination: {
         total: result.total,
         page: result.page,
@@ -103,6 +109,20 @@ export const createWithdrawal = async (
     }
 
     const method = await createWithdrawalMethod(targetUserId, req.body);
+
+    // Tandai (alert) kalau rekening yang sama sudah dipakai akun lain
+    if (!roles.includes("admin")) {
+      const shared = await countOtherUsersWithAccount(
+        targetUserId,
+        method.providerName,
+        method.accountNumber
+      );
+      if (shared > 0) {
+        sendAlert(
+          `Rekening ${method.providerName} ****${method.accountNumber.slice(-4)} dipakai ${shared + 1} akun. Terbaru: user ${targetUserId}`
+        );
+      }
+    }
 
     if (rolesLog.includes("admin") && adminId) {
       await logActivity({

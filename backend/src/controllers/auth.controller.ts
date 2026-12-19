@@ -11,6 +11,7 @@ import { PrismaClient } from "@prisma/client";
 import { logActivity } from "../utils/logActivtiy.js";
 import { recordLogin } from "../utils/recordLogin.js";
 import { OAuth2Client } from "google-auth-library";
+import { PUBLIC_ROLES } from "../middlewares/registerGuard.js";
 
 const prisma = new PrismaClient();
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
@@ -114,6 +115,19 @@ export const login = async (
     }));
 
     const mentorProfileId = user.mentorProfile?.id ?? undefined;
+
+    // Portal affiliator hanya untuk affiliator/admin. Dicek di server supaya
+    // sesi (cookie) tidak pernah dibuat untuk role yang tidak diizinkan.
+    if (req.body.portal === "affiliator") {
+      const names = roles.map((r) => r.role_name.toLowerCase());
+      if (!names.some((n) => ["affiliator", "admin"].includes(n))) {
+        res.status(403).json({
+          success: false,
+          message: "Role Anda tidak diizinkan untuk login di halaman ini",
+        });
+        return;
+      }
+    }
 
     // Generate access token
     const accessToken = jwt.sign(
@@ -239,7 +253,7 @@ export const resendVerification = async (
   }
 };
 
-export const refreshToken = (
+export const refreshToken = async (
   req: Request,
   res: Response,
   next: NextFunction,
@@ -257,14 +271,33 @@ export const refreshToken = (
     const decoded = jwt.verify(
       refresh_token,
       process.env.JWT_REFRESH_SECRET!,
-    ) as {
-      userId: string;
-      roles: string[];
-    };
+    ) as { userId: string };
+
+    // Role dan data user diambil ulang dari database, bukan dari token lama,
+    // supaya role yang dicabut atau akun yang dihapus tidak ikut diperpanjang.
+    const user = await prisma.user.findUnique({
+      where: { id: decoded.userId },
+      include: {
+        userRoles: { include: { role: true } },
+        mentorProfile: { select: { id: true } },
+      },
+    });
+
+    if (!user) {
+      res.status(401).json({ success: false, message: "Invalid session" });
+      return;
+    }
 
     // Buat access token baru
     const newAccessToken = jwt.sign(
-      { userId: decoded.userId, roles: decoded.roles },
+      {
+        userId: user.id,
+        roles: user.userRoles.map((ur) => ur.role.roleName),
+        mentorProfileId: user.mentorProfile?.id ?? undefined,
+        email: user.email,
+        phoneNumber: user.phoneNumber,
+        fullName: user.fullName,
+      },
       process.env.JWT_SECRET!,
       { expiresIn: "1d" },
     );
@@ -429,6 +462,11 @@ export const googleAuth = async (
 ) => {
   try {
     const { token, role } = req.body; // ← tambah role
+
+    // Role dari client harus dibatasi: tanpa ini siapa pun bisa meminta "admin"
+    if (role !== undefined && !PUBLIC_ROLES.includes(role)) {
+      throw new HttpError("Role tidak diizinkan", 403);
+    }
 
     const ticket = await client.verifyIdToken({
       idToken: token,

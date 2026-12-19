@@ -1866,6 +1866,81 @@ export const updatePaymentStatus = async ({
       },
     });
 
+    // Balik komisi & poin affiliator kalau payment yang sudah confirmed dibatalkan
+    if (
+      previousStatus === "confirmed" &&
+      ["failed", "refunded", "pending"].includes(status)
+    ) {
+      const commissions = await tx.referralCommisions.findMany({
+        where: { transactionId: id },
+        include: {
+          referral_code: {
+            select: {
+              owner: {
+                select: { affiliatorProfile: { select: { id: true } } },
+              },
+            },
+          },
+        },
+      });
+
+      const tierFromPoints = (pts: number) =>
+        pts >= 120 ? "GOLD" : pts >= 40 ? "SILVER" : "BRONZE";
+
+      for (const c of commissions) {
+        const profileId = c.referral_code.owner.affiliatorProfile?.id;
+        const points = c.pointsAwarded ?? 0;
+
+        if (profileId && c.seasonId && points > 0) {
+          const sp = await tx.affiliatorSeasonPoint.findUnique({
+            where: {
+              affiliatorProfileId_seasonId: {
+                affiliatorProfileId: profileId,
+                seasonId: c.seasonId,
+              },
+            },
+          });
+          if (sp) {
+            await tx.affiliatorSeasonPoint.update({
+              where: { id: sp.id },
+              data: {
+                points: Math.max(0, sp.points - points),
+                updatedAt: new Date(),
+              },
+            });
+          }
+
+          const profile = await tx.affiliatorProfile.findUnique({
+            where: { id: profileId },
+            select: { totalPoints: true, currentTier: true },
+          });
+          if (profile) {
+            const newTotal = Math.max(0, profile.totalPoints - points);
+            // Tier cuma diturunkan kalau memang hasil dari totalPoints,
+            // supaya tier hasil evaluasi season/manual admin tidak ketimpa
+            const wasAuto =
+              profile.currentTier === tierFromPoints(profile.totalPoints);
+            const newTier = tierFromPoints(newTotal);
+            await tx.affiliatorProfile.update({
+              where: { id: profileId },
+              data: {
+                totalPoints: newTotal,
+                ...(wasAuto && newTier !== profile.currentTier
+                  ? { currentTier: newTier }
+                  : {}),
+                updatedAt: new Date(),
+              },
+            });
+          }
+        }
+
+        await tx.referralCommisions.delete({ where: { id: c.id } });
+        console.log(
+          `[updatePaymentStatus] Komisi ${c.id} (Rp${c.amount}) dibalik karena payment ${id}: ${previousStatus} → ${status}`,
+        );
+      }
+    }
+
     /**
      * HANDLE BOOKING INSTALLMENT / FULL PAYMENT
      */

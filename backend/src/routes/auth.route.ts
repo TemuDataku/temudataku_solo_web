@@ -10,6 +10,14 @@ import {
 } from "../validations/auth.validation.js";
 import { handleUpload } from "../middlewares/uploadImage.js";
 import { authenticate } from "../middlewares/authenticate.js";
+import {
+  loginIpLimiter,
+  registerIpLimiter,
+} from "../middlewares/loginRateLimit.js";
+import {
+  loginProtection,
+  registerProtection,
+} from "../middlewares/loginProtection.js";
 
 const router = Router();
 
@@ -117,11 +125,15 @@ const router = Router();
  *           application/json:
  *             example:
  *               message: Incorrect password for existing account
+ *       429:
+ *         description: Terlalu banyak percobaan password salah (tidak berlaku untuk admin)
  */
 router.post(
   "/register",
   handleUpload("profilePicture"),
   validate(registerSchema),
+  registerIpLimiter,
+  registerProtection,
   AuthController.register
 );
 
@@ -262,7 +274,13 @@ router.post("/resend-verification", AuthController.resendVerification);
  *               success: false
  *               message: User not found
  */
-router.post("/login", validate(loginSchema), AuthController.login);
+router.post(
+  "/login",
+  validate(loginSchema),
+  loginIpLimiter,
+  loginProtection,
+  AuthController.login
+);
 
 /**
  * @swagger

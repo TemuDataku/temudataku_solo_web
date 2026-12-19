@@ -14,6 +14,10 @@ import { validate } from "../middlewares/validate.js";
 import { handleUpload } from "../middlewares/uploadImage.js";
 import { authenticate } from "../middlewares/authenticate.js";
 import { authorizeRoles } from "../middlewares/authorizeRole.js";
+import {
+  requestPhoneChangeOtp,
+  requirePhoneChangeOtp,
+} from "../middlewares/withdrawalOtp.js";
 
 const router = Router();
 
@@ -150,9 +154,32 @@ router.put(
   "/update",
   authenticate,
   handleUpload("profilePicture"),
+  requirePhoneChangeOtp,
   validate(updateUserSchema),
   UserController.updateProfile,
 );
+
+/**
+ * @swagger
+ * /api/user/phone-otp:
+ *   post:
+ *     summary: Kirim kode OTP WhatsApp untuk mengganti nomor telepon
+ *     description: Wajib header x-captcha-token. Kode dikirim ke nomor lama (atau nomor baru jika belum ada nomor valid) dan berlaku 5 menit.
+ *     tags: [User]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [phoneNumber]
+ *             properties:
+ *               phoneNumber: { type: string, example: "081234567890" }
+ *     responses:
+ *       200:
+ *         description: Kode dikirim
+ */
+router.post("/phone-otp", authenticate, requestPhoneChangeOtp);
 
 /**
  * @swagger

@@ -7,11 +7,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
 import SuccessModal from "./successAddAccountModal";
 import { toast } from "sonner";
 import axios from "axios";
+import { Turnstile } from "@marsidev/react-turnstile";
 
 export default function AddAccountModal({
   open,
@@ -26,15 +27,72 @@ export default function AddAccountModal({
   const [loading, setLoading] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [form, setForm] = useState({ bankOrWallet: "", number: "", name: "" });
+  const [confirmNumber, setConfirmNumber] = useState("");
+  const [otp, setOtp] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaKey, setCaptchaKey] = useState(0);
 
   const bankOptions = ["BCA", "Mandiri", "BNI", "BRI"];
   const ewalletOptions = ["Dana", "OVO", "GoPay", "ShopeePay"];
 
-  const handleSave = async () => {
+  const apiType = withdrawType === "bank" ? "bank" : "eWallet";
+
+  // Kode terikat ke rekening, jadi kalau data berubah kode harus diminta ulang
+  useEffect(() => {
+    setOtpSent(false);
+    setOtp("");
+  }, [form.bankOrWallet, form.number, withdrawType]);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
+
+  const validateForm = () => {
     if (!form.bankOrWallet || !form.number || !form.name) {
       toast.error("Harap isi semua data metode pembayaran terlebih dahulu");
-      return;
+      return false;
     }
+    if (form.number !== confirmNumber) {
+      toast.error("Nomor dan konfirmasi nomor tidak sama");
+      return false;
+    }
+    return true;
+  };
+
+  const handleSendOtp = async () => {
+    if (!validateForm()) return;
+
+    try {
+      setSending(true);
+      const res = await axios.post(
+        `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/withdrawals/otp`,
+        {
+          type: apiType,
+          providerName: form.bankOrWallet,
+          accountNumber: form.number,
+        },
+        { withCredentials: true, headers: { "x-captcha-token": captchaToken } },
+      );
+      toast.success(res.data.message);
+      setOtpSent(true);
+      setCooldown(res.data.resendIn ?? 60);
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || "Gagal mengirim kode, coba lagi");
+    } finally {
+      setSending(false);
+      // Token CAPTCHA hanya sekali pakai
+      setCaptchaToken("");
+      setCaptchaKey((k) => k + 1);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!validateForm()) return;
 
     try {
       setLoading(true);
@@ -42,10 +100,11 @@ export default function AddAccountModal({
       await axios.post(
         `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/withdrawals`,
         {
-          type: withdrawType === "bank" ? "bank" : "eWallet",
+          type: apiType,
           providerName: form.bankOrWallet,
           accountNumber: form.number,
           accountName: form.name,
+          otp,
         },
         { withCredentials: true },
       );
@@ -54,12 +113,14 @@ export default function AddAccountModal({
       onClose();
       setShowSuccess(true);
       onSuccess?.();
+      setForm({ bankOrWallet: "", number: "", name: "" });
+      setConfirmNumber("");
+      setWithdrawType("bank");
     } catch (err: any) {
+      // Form tidak direset supaya user bisa memperbaiki kode OTP
       toast.error(err.response?.data?.message || "Gagal menyimpan, coba lagi");
     } finally {
       setLoading(false);
-      setForm({ bankOrWallet: "", number: "", name: "" });
-      setWithdrawType("bank");
     }
   };
 
@@ -136,8 +197,24 @@ export default function AddAccountModal({
                 }
                 value={form.number}
                 onChange={(e) =>
-                  setForm((prev) => ({ ...prev, number: e.target.value }))
+                  setForm((prev) => ({ ...prev, number: e.target.value.replace(/\D/g, ""),
+                  }))
                 }
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium mb-1">
+                Konfirmasi{" "}
+                {withdrawType === "bank" ? "Nomor Rekening" : "Nomor E-Wallet"}
+              </label>
+              <input
+                type="text"
+                className="w-full border rounded-lg p-2"
+                placeholder="Ketik ulang nomor (tidak bisa ditempel)"
+                value={confirmNumber}
+                onChange={(e) => setConfirmNumber(e.target.value.replace(/\D/g, ""))}
+                onPaste={(e) => e.preventDefault()}
               />
             </div>
 
@@ -159,6 +236,46 @@ export default function AddAccountModal({
                 }
               />
             </div>
+
+            <div className="space-y-2">
+              <label className="block text-sm font-medium">
+                Verifikasi WhatsApp
+              </label>
+              {cooldown === 0 && (
+                <Turnstile
+                  key={captchaKey}
+                  siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY!}
+                  onSuccess={setCaptchaToken}
+                  onExpire={() => setCaptchaToken("")}
+                />
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                onClick={handleSendOtp}
+                disabled={sending || cooldown > 0 || !captchaToken}
+              >
+                {sending
+                  ? "Mengirim..."
+                  : cooldown > 0
+                    ? `Kirim ulang dalam ${cooldown} detik`
+                    : otpSent
+                      ? "Kirim ulang kode"
+                      : "Kirim kode ke WhatsApp"}
+              </Button>
+              {otpSent && (
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  className="w-full border rounded-lg p-2"
+                  placeholder="Masukkan 6 digit kode"
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+                />
+              )}
+            </div>
           </div>
 
           {/* Keterangan tidak bisa edit di modal */}
@@ -177,7 +294,7 @@ export default function AddAccountModal({
             <Button
               className="w-full bg-emerald-500 text-white hover:bg-emerald-600 rounded-lg py-3 font-medium"
               onClick={handleSave}
-              disabled={loading}
+              disabled={loading || !otpSent || otp.length !== 6}
             >
               {loading ? "Menyimpan..." : "Simpan"}
             </Button>

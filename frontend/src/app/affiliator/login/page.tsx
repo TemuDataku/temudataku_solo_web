@@ -9,6 +9,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Eye, EyeOff, Mail, Lock } from "lucide-react";
 import axios from "axios";
+import { Turnstile } from "@marsidev/react-turnstile";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { GoogleLogin } from "@react-oauth/google";
@@ -25,6 +26,10 @@ export default function AffiliatorLoginPage() {
   const [focusField, setFocusField] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const [captchaRequired, setCaptchaRequired] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaKey, setCaptchaKey] = useState(0);
+
   const router = useRouter();
 
   const onSubmit = async (data: any) => {
@@ -36,7 +41,10 @@ export default function AffiliatorLoginPage() {
         `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/auth/login`,
         // portal: supaya backend mencatat login ini berasal dari halaman affiliator
         { ...data, portal: "affiliator" },
-        { withCredentials: true },
+        {
+          withCredentials: true,
+          headers: { "x-captcha-token": captchaToken },
+        },
       );
 
       // Ambil user dari /me supaya bentuk datanya sama dengan LoginModal
@@ -63,6 +71,10 @@ export default function AffiliatorLoginPage() {
       toast.success("Login berhasil");
       router.push("/dashboard/affiliator");
     } catch (err: any) {
+      // Token CAPTCHA hanya sekali pakai
+      if (err.response?.data?.captchaRequired) setCaptchaRequired(true);
+      setCaptchaToken("");
+      setCaptchaKey((k) => k + 1);
       let msg =
         err.response?.data?.message ||
         "Terjadi kesalahan saat login. Coba lagi.";
@@ -234,11 +246,22 @@ export default function AffiliatorLoginPage() {
                   </Link>
                 </div>
 
+                {captchaRequired && (
+                <Turnstile
+                  key={captchaKey}
+                  siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY!}
+                  onSuccess={setCaptchaToken}
+                  onExpire={() => setCaptchaToken("")}
+                />
+              )}
+
                 {/* Submit */}
                 <Button
                   type="submit"
                   className="w-full h-11 bg-emerald-600 text-white hover:bg-emerald-700 rounded-lg font-semibold text-sm transition-colors"
-                  disabled={!isValid || loading}
+                  disabled={
+                    !isValid || loading || (captchaRequired && !captchaToken)
+                  }
                 >
                   {loading ? "Memproses..." : "Masuk"}
                 </Button>

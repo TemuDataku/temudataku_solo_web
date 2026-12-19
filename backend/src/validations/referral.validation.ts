@@ -202,8 +202,13 @@ export const getReferralCommissionsByCodeSchema = z.object({
 export const requestCommissionPaymentSchema = z.object({
   body: z.object({
     referralCodeId: z.string().min(1, "Referral code ID is required"),
-    amount: z.number().positive("Amount must be a positive number"),
+    amount: z
+      .number()
+      .int("Amount must be a whole number (Rupiah)")
+      .positive("Amount must be a positive number"),
     withdrawalMethodId: z.string().min(1, "Withdrawal method ID is required"),
+    // Kode OTP WhatsApp, dicek di middleware requirePayoutOtp
+    otp: z.string().regex(/^\d{6}$/, "OTP must be 6 digits").optional(),
   }),
 });
 

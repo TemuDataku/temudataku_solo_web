@@ -25,6 +25,10 @@ import {
 import { validate } from "../middlewares/validate.js";
 import { authenticate } from "../middlewares/authenticate.js";
 import { authorizeRoles } from "../middlewares/authorizeRole.js";
+import {
+  requestPayoutOtp,
+  requirePayoutOtp,
+} from "../middlewares/withdrawalOtp.js";
 
 const router = Router();
 
@@ -1148,7 +1152,36 @@ router.post(
   authenticate,
   authorizeRoles("affiliator"),
   validate(requestCommissionPaymentSchema),
+  requirePayoutOtp,
   ReferralController.requestCommissionPaymentController,
+);
+
+/**
+ * @swagger
+ * /api/referral/affiliator/commission-payments/otp:
+ *   post:
+ *     summary: Kirim kode OTP WhatsApp untuk menarik dana
+ *     description: Wajib header x-captcha-token. Kode berlaku 5 menit dan terikat ke metode dan jumlah penarikan.
+ *     tags: [Referral]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [withdrawalMethodId, amount]
+ *             properties:
+ *               withdrawalMethodId: { type: string }
+ *               amount: { type: number }
+ *     responses:
+ *       200:
+ *         description: Kode dikirim
+ */
+router.post(
+  "/affiliator/commission-payments/otp",
+  authenticate,
+  authorizeRoles("affiliator"),
+  requestPayoutOtp,
 );
 
 /**

@@ -37,7 +37,23 @@ export const updateUserProfile = async (
   const updatedFields: string[] = [];
   const skippedFields: string[] = [];
 
+  // Whitelist eksplisit: field lain di body (role, isActive, dll) diabaikan
+  const allowedProfileFields = new Set<string>([
+    "email",
+    "fullName",
+    "phoneNumber",
+    "city",
+    "province",
+    "profilePicture",
+    "instagram",
+    "twitter",
+    "youtube",
+    "tiktok",
+    "otherSocialMedia",
+  ]);
+
   for (const key in newData) {
+    if (!allowedProfileFields.has(key)) continue;
     const typedKey = key as keyof typeof newData;
     const newValue = newData[typedKey];
     const currentValue = user[typedKey];

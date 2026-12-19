@@ -15,6 +15,7 @@ import {
   resolveElearningProductType,
 } from "../utils/referral.helper.js";
 import { sendCommissionWithdrawalRequestEmail } from "../utils/commissionWithdrawalRequestEmail.js";
+import { getCoolingStatus } from "../utils/withdrawalCooling.js";
 
 const prisma = new PrismaClient();
 
@@ -1398,62 +1399,97 @@ export const requestCommissionPayment = async (input: {
     };
   }
 
+  // Masa tunggu untuk rekening baru (anti pengambilalihan akun)
+  const cooling = getCoolingStatus(withdrawalMethod.createdAt);
+  if (!cooling.ready) {
+    throw { status: 403, message: cooling.message };
+  }
+
   // H+3: hanya komisi yang dicatat lebih dari 3 hari lalu yang bisa ditarik
   const threeDaysAgo = new Date();
   threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);
 
-  const totalEligible = await prisma.referralCommisions.aggregate({
-    where: { referralCodeId, created_at: { lte: threeDaysAgo } },
-    _sum: { amount: true },
-  });
+  // Cek saldo dan simpan request dalam SATU transaksi yang diserialkan per kode
+  // referral (advisory lock). Tanpa ini, request bersamaan sama-sama lolos
+  // cek saldo yang sama lalu total penarikan melebihi saldo.
+  const { paymentRequest, availableBalance } = await prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${referralCodeId}))`;
 
-  const totalPaid = await prisma.commissionPayments.aggregate({
-    where: { referralCodeId, status: { in: ["pending", "paid"] } },
-    _sum: { amount: true },
-  });
+      // Permintaan identik yang baru saja masuk (klik ganda / kirim ulang)
+      const duplicate = await tx.commissionPayments.findFirst({
+        where: {
+          referralCodeId,
+          withdrawalMethodId,
+          amount,
+          status: "pending",
+          created_at: { gte: new Date(Date.now() - 60_000) },
+        },
+        select: { id: true },
+      });
+      if (duplicate) {
+        throw {
+          status: 409,
+          message: "Permintaan penarikan yang sama baru saja diajukan.",
+        };
+      }
 
-  const availableBalance =
-    (totalEligible._sum.amount?.toNumber() ?? 0) -
-    (totalPaid._sum.amount?.toNumber() ?? 0);
+      const totalEligible = await tx.referralCommisions.aggregate({
+        where: { referralCodeId, created_at: { lte: threeDaysAgo } },
+        _sum: { amount: true },
+      });
 
-  if (availableBalance < amount) {
-    throw {
-      status: 400,
-      message: `Saldo komisi tidak mencukupi. Tersedia: Rp ${availableBalance.toLocaleString("id-ID")} (komisi H+3), Diminta: Rp ${amount.toLocaleString("id-ID")}`,
-    };
-  }
+      const totalPaid = await tx.commissionPayments.aggregate({
+        where: { referralCodeId, status: { in: ["pending", "paid"] } },
+        _sum: { amount: true },
+      });
 
-  const paymentRequest = await prisma.commissionPayments.create({
-    data: {
-      referralCodeId,
-      amount,
-      withdrawalMethodId, // ⭐ BARU — disimpan buat audit & referensi admin
-      status: "pending",
-      created_at: new Date(),
-    },
-    select: {
-      id: true,
-      referralCodeId: true,
-      amount: true,
-      status: true,
-      created_at: true,
-      referralCode: {
+      const availableBalance =
+        (totalEligible._sum.amount?.toNumber() ?? 0) -
+        (totalPaid._sum.amount?.toNumber() ?? 0);
+
+      if (availableBalance < amount) {
+        throw {
+          status: 400,
+          message: `Saldo komisi tidak mencukupi. Tersedia: Rp ${availableBalance.toLocaleString("id-ID")} (komisi H+3), Diminta: Rp ${amount.toLocaleString("id-ID")}`,
+        };
+      }
+
+      const paymentRequest = await tx.commissionPayments.create({
+        data: {
+          referralCodeId,
+          amount,
+          withdrawalMethodId, // ⭐ BARU — disimpan buat audit & referensi admin
+          status: "pending",
+          created_at: new Date(),
+        },
         select: {
-          code: true,
-          owner: {
+          id: true,
+          referralCodeId: true,
+          amount: true,
+          status: true,
+          created_at: true,
+          referralCode: {
             select: {
-              id: true,
-              fullName: true,
-              email: true,
-              affiliatorProfile: {
-                select: { currentTier: true, isActive: true },
+              code: true,
+              owner: {
+                select: {
+                  id: true,
+                  fullName: true,
+                  email: true,
+                  affiliatorProfile: {
+                    select: { currentTier: true, isActive: true },
+                  },
+                },
               },
             },
           },
         },
-      },
+      });
+
+      return { paymentRequest, availableBalance };
     },
-  });
+  );
 
   // ⭐ BARU — kirim notifikasi email ke admin (gak menggagalkan request kalau gagal kirim)
   sendCommissionWithdrawalRequestEmail({

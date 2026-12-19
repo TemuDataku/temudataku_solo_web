@@ -9,6 +9,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Eye, EyeOff, Mail, Lock } from "lucide-react";
 import axios from "axios";
+import { Turnstile } from "@marsidev/react-turnstile";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { GoogleLogin } from "@react-oauth/google";
@@ -26,6 +27,10 @@ export default function AffiliatorRegisterPage() {
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [focusField, setFocusField] = useState<string | null>(null);
+
+  const [captchaRequired, setCaptchaRequired] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaKey, setCaptchaKey] = useState(0);
 
   const router = useRouter();
 
@@ -49,7 +54,12 @@ export default function AffiliatorRegisterPage() {
       const res = await axios.post(
         `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/auth/register`,
         formData,
-        { headers: { "Content-Type": "multipart/form-data" } },
+        {
+          headers: {
+            "Content-Type": "multipart/form-data",
+            "x-captcha-token": captchaToken,
+          },
+        },
       );
 
       const { status, message } = res.data;
@@ -66,12 +76,18 @@ export default function AffiliatorRegisterPage() {
       router.push("/affiliator/login");
     } catch (err: any) {
       console.error("Register error:", err);
+      // Token CAPTCHA hanya sekali pakai
+      if (err.response?.data?.captchaRequired) setCaptchaRequired(true);
+      setCaptchaToken("");
+      setCaptchaKey((k) => k + 1);
 
       // Error bawaan dari backend
       if (err.response?.status === 401) {
         toast.error("Password salah untuk akun yang sudah ada.");
       } else if (err.response?.status === 400) {
         toast.error(err.response.data.message || "Input tidak valid.");
+      } else if ([403, 429].includes(err.response?.status)) {
+        toast.error(err.response.data.message);
       } else {
         toast.error("Registrasi gagal, coba lagi.");
       }
@@ -280,11 +296,26 @@ export default function AffiliatorRegisterPage() {
                   )}
                 </div>
 
+                {captchaRequired && (
+                <Turnstile
+                  key={captchaKey}
+                  siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY!}
+                  onSuccess={setCaptchaToken}
+                  onExpire={() => setCaptchaToken("")}
+                />
+              )}
+
                 {/* Submit */}
                 <Button
                   type="submit"
                   className="w-full h-11 bg-emerald-600 text-white hover:bg-emerald-700 rounded-lg font-semibold text-sm transition-colors"
-                  disabled={loading || !email || !password || !confirmPassword}
+                  disabled={
+                    loading ||
+                    !email ||
+                    !password ||
+                    !confirmPassword ||
+                    (captchaRequired && !captchaToken)
+                  }
                 >
                   {loading ? "Mendaftarkan..." : "Daftar"}
                 </Button>

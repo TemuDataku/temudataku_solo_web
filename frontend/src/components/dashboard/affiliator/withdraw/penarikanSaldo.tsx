@@ -7,6 +7,7 @@ import SuccessWithdrawModal from "./successWithdraw";
 import FailedWithdrawModal from "./failedWithdraw";
 import axios from "axios";
 import { toast } from "sonner";
+import { Turnstile } from "@marsidev/react-turnstile";
 
 interface WithdrawalMethod {
   id: string;
@@ -14,6 +15,7 @@ interface WithdrawalMethod {
   providerName: string;
   accountNumber: string;
   accountName: string;
+  usableAt?: string; // rekening baru belum bisa dipakai sebelum waktu ini
 }
 
 interface ReferralCode {
@@ -31,6 +33,24 @@ export default function PenarikanSaldo() {
   const [referralCode, setReferralCode] = useState<ReferralCode | null>(null);
   const [saldoTersedia, setSaldoTersedia] = useState<number>(0);
   const [loading, setLoading] = useState(true);
+  const [otp, setOtp] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaKey, setCaptchaKey] = useState(0);
+
+  // Kode terikat ke metode dan jumlah, jadi kalau berubah kode harus diminta ulang
+  useEffect(() => {
+    setOtpSent(false);
+    setOtp("");
+  }, [method, amountValue]);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
 
   // Format angka ke Rupiah
   const formatRupiah = (num: number) => {
@@ -45,61 +65,21 @@ export default function PenarikanSaldo() {
     setAmountDisplay(formatRupiah(numeric));
   };
 
-  // Fetch saldo & metode withdraw
+  // Saldo dihitung server (komisi H+3 dikurangi penarikan pending dan paid),
+  // sama dengan yang dipakai server saat memvalidasi penarikan.
   const fetchSaldoDanData = async (rc?: ReferralCode) => {
     if (!rc) return;
-    let totalKomisi = 0;
     try {
-      const comRes = await axios.get(
-        `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/referral/affiliator/referral-codes-commissions/${rc.id}`,
+      const res = await axios.get(
+        `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/referral/affiliator/profile`,
         { withCredentials: true },
       );
-      if (comRes.data.success) {
-        const commissions = comRes.data.data.commissions || [];
-        totalKomisi = commissions.reduce(
-          (sum: number, c: any) => sum + (c.amount || 0),
-          0,
-        );
-      }
+      setSaldoTersedia(
+        res.data.data?.commissionSummary?.availableBalance ?? 0,
+      );
     } catch (err) {
-      console.warn("Gagal ambil komisi:", err);
+      console.warn("Gagal ambil saldo:", err);
     }
-
-    // Hitung total paid
-    let totalPaid = 0;
-    let page = 1;
-    let hasMore = true;
-    let safetyCounter = 0;
-
-    while (hasMore && safetyCounter < 100) {
-      try {
-        const payRes = await axios.get(
-          `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/referral/affiliator/commission-payments`,
-          {
-            params: { status: "paid", page, limit: 50 },
-            withCredentials: true,
-          },
-        );
-
-        if (payRes.data.success) {
-          const { data, totalPages } = payRes.data.data;
-          totalPaid += data.reduce(
-            (sum: number, p: any) => sum + (p.amount || 0),
-            0,
-          );
-          page++;
-          hasMore = totalPages ? page <= totalPages : false;
-        } else {
-          hasMore = false;
-        }
-      } catch (err) {
-        console.warn("Error saat fetch payments halaman", page, err);
-        hasMore = false;
-      }
-      safetyCounter++;
-    }
-
-    setSaldoTersedia(Math.max(totalKomisi - totalPaid, 0));
   };
 
   useEffect(() => {
@@ -139,6 +119,32 @@ export default function PenarikanSaldo() {
     fetchData();
   }, []);
 
+  const handleSendOtp = async () => {
+    if (amountValue > saldoTersedia) {
+      setShowFailed(true);
+      return;
+    }
+
+    try {
+      setSending(true);
+      const res = await axios.post(
+        `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/referral/affiliator/commission-payments/otp`,
+        { withdrawalMethodId: method, amount: amountValue },
+        { withCredentials: true, headers: { "x-captcha-token": captchaToken } },
+      );
+      toast.success(res.data.message);
+      setOtpSent(true);
+      setCooldown(res.data.resendIn ?? 60);
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || "Gagal mengirim kode, coba lagi");
+    } finally {
+      setSending(false);
+      // Token CAPTCHA hanya sekali pakai
+      setCaptchaToken("");
+      setCaptchaKey((k) => k + 1);
+    }
+  };
+
   const handleWithdraw = async () => {
     if (!method || !referralCode) return;
 
@@ -161,6 +167,7 @@ export default function PenarikanSaldo() {
           referralCodeId: referralCode.id,
           amount: amountValue,
           withdrawalMethodId: method,
+          otp,
         },
         { withCredentials: true },
       );
@@ -170,6 +177,8 @@ export default function PenarikanSaldo() {
         setAmountValue(0);
         setAmountDisplay("");
         setMethod("");
+        setOtp("");
+        setOtpSent(false);
         // Refresh saldo dari backend agar sinkron
         await fetchSaldoDanData(referralCode);
       } else {
@@ -177,7 +186,10 @@ export default function PenarikanSaldo() {
       }
     } catch (err: any) {
       console.error("Gagal request penarikan:", err);
-      toast.error("Terjadi kesalahan jaringan. Coba lagi nanti.");
+      toast.error(
+        err.response?.data?.message ??
+          "Terjadi kesalahan jaringan. Coba lagi nanti.",
+      );
     }
   };
 
@@ -212,11 +224,25 @@ export default function PenarikanSaldo() {
                 style={{ fontSize: "13px" }}
               >
                 <option value="">Pilih metode</option>
-                {methods.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.providerName} - {m.accountNumber} a.n {m.accountName}
-                  </option>
-                ))}
+                {methods.map((m) => {
+                  const waiting =
+                    !!m.usableAt && new Date(m.usableAt).getTime() > Date.now();
+                  return (
+                    <option key={m.id} value={m.id} disabled={waiting}>
+                      {m.providerName} - {m.accountNumber} a.n {m.accountName}
+                      {waiting &&
+                        ` (bisa dipakai ${new Date(m.usableAt!).toLocaleString(
+                          "id-ID",
+                          {
+                            day: "numeric",
+                            month: "short",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          },
+                        )})`}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -246,13 +272,61 @@ export default function PenarikanSaldo() {
           </div>
         )}
 
+        {referralCode && method && amountValue > 0 && (
+          <div className="mt-4 mb-4 space-y-2">
+            <label className="block font-semibold text-gray-900">
+              Verifikasi WhatsApp
+            </label>
+            {cooldown === 0 && (
+              <Turnstile
+                key={captchaKey}
+                siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY!}
+                onSuccess={setCaptchaToken}
+                onExpire={() => setCaptchaToken("")}
+              />
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleSendOtp}
+              disabled={sending || cooldown > 0 || !captchaToken}
+            >
+              {sending
+                ? "Mengirim..."
+                : cooldown > 0
+                  ? `Kirim ulang dalam ${cooldown} detik`
+                  : otpSent
+                    ? "Kirim ulang kode"
+                    : "Kirim kode ke WhatsApp"}
+            </Button>
+            {otpSent && (
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="Masukkan 6 digit kode"
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+                className="w-full border border-gray-300 rounded-lg p-2 focus:ring-emerald-500 focus:border-emerald-500"
+              />
+            )}
+          </div>
+        )}
+
         {/* Tombol */}
         <div className="mt-0">
           <Button
             className="bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg"
             style={{ fontSize: "13px", padding: "9px 20px" }}
             onClick={handleWithdraw}
-            disabled={!method || amountValue <= 0 || loading || !referralCode}
+            disabled={
+              !method ||
+              amountValue <= 0 ||
+              loading ||
+              !referralCode ||
+              !otpSent ||
+              otp.length !== 6
+            }
           >
             Tarik Saldo
           </Button>

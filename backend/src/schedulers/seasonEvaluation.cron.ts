@@ -15,6 +15,13 @@ const MAINTENANCE_QUOTA = {
   BRONZE: 0, // tidak ada kuota
 } as const;
 
+// Penalti totalPoints untuk SILVER/GOLD yang gagal memenuhi kuota season
+const SEASON_FAIL_PENALTY = 30;
+
+// Tier ditentukan dari totalPoints (sama dengan recordReferralCommission)
+const tierFromPoints = (pts: number) =>
+  pts >= 120 ? "GOLD" : pts >= 40 ? "SILVER" : "BRONZE";
+
 // ============================================================
 // HELPER: Kalkulasi hasil evaluasi satu affiliator
 // ============================================================
@@ -45,14 +52,16 @@ function resolveSeasonEvaluation(
       return { quotaMet: true, newTier: "SILVER", newTotalPoints: totalPoints };
     }
 
-    // Gagal → turun ke BRONZE
-    // Penalti di totalPoints:
-    //   - totalPoints < 75  → totalPoints - 15 (floor 0)
-    //   - totalPoints >= 75 → cap ke batas atas BRONZE = 39
-    const newTotalPoints =
-      totalPoints < 75 ? Math.max(0, totalPoints - 15) : 39;
+    // Gagal → totalPoints dikurangi SEASON_FAIL_PENALTY (floor 0).
+    // Tier mengikuti totalPoints hasil penalti (tidak ada lagi aturan
+    // otomatis turun ke BRONZE).
+    const newTotalPoints = Math.max(0, totalPoints - SEASON_FAIL_PENALTY);
 
-    return { quotaMet: false, newTier: "BRONZE", newTotalPoints };
+    return {
+      quotaMet: false,
+      newTier: tierFromPoints(newTotalPoints),
+      newTotalPoints,
+    };
   }
 
   // ── GOLD ───────────────────────────────────────────────────
@@ -63,14 +72,16 @@ function resolveSeasonEvaluation(
       return { quotaMet: true, newTier: "GOLD", newTotalPoints: totalPoints };
     }
 
-    // Gagal → turun ke SILVER
-    // Penalti di totalPoints:
-    //   - totalPoints < 175  → totalPoints - 15 (floor 0)
-    //   - totalPoints >= 175 → cap ke batas atas SILVER = 119
-    const newTotalPoints =
-      totalPoints < 175 ? Math.max(0, totalPoints - 15) : 119;
+    // Gagal → totalPoints dikurangi SEASON_FAIL_PENALTY (floor 0).
+    // Tier mengikuti totalPoints hasil penalti (tidak ada lagi aturan
+    // otomatis turun ke BRONZE).
+    const newTotalPoints = Math.max(0, totalPoints - SEASON_FAIL_PENALTY);
 
-    return { quotaMet: false, newTier: "SILVER", newTotalPoints };
+    return {
+      quotaMet: false,
+      newTier: tierFromPoints(newTotalPoints),
+      newTotalPoints,
+    };
   }
 
   // Fallback (tier tidak dikenal)

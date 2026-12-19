@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
-import { CourseStatus } from "@prisma/client";
+import { CourseStatus, PrismaClient } from "@prisma/client";
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -1472,7 +1472,36 @@ export interface AuthenticatedRequestForm extends Request {
 }
  
 
-export const authenticate = (
+const prisma = new PrismaClient();
+
+// Role dibaca dari database (di-cache sebentar), bukan dari klaim token, supaya
+// role yang dicabut atau akun yang dihapus langsung berlaku tanpa menunggu
+// token kedaluwarsa.
+const cacheSeconds = Number(process.env.AUTH_ROLE_CACHE_SECONDS ?? 15);
+const ROLE_CACHE_MS =
+  Number.isFinite(cacheSeconds) && cacheSeconds >= 0 ? cacheSeconds * 1000 : 15000;
+const roleCache = new Map<string, { roles: string[] | null; expires: number }>();
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, e] of roleCache) if (e.expires < now) roleCache.delete(key);
+}, 60 * 1000).unref();
+
+const getCurrentRoles = async (userId: string) => {
+  const hit = roleCache.get(userId);
+  if (hit && hit.expires > Date.now()) return hit.roles;
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { userRoles: { select: { role: { select: { roleName: true } } } } },
+  });
+  const roles = user ? user.userRoles.map((ur) => ur.role.roleName) : null;
+
+  roleCache.set(userId, { roles, expires: Date.now() + ROLE_CACHE_MS });
+  return roles;
+};
+
+export const authenticate = async (
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction,
@@ -1484,19 +1513,33 @@ export const authenticate = (
     return;
   }
 
+  let decoded: {
+    userId: string;
+    roles: string[];
+    mentorProfileId?: string;
+    email?: string;
+    phoneNumber?: string;
+    fullName?: string;
+  };
+
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET!) as {
-      userId: string;
-      roles: string[];
-      mentorProfileId?: string;
-      email?: string;
-      phoneNumber?: string;
-      fullName?: string;
-    };
+    decoded = jwt.verify(token, process.env.JWT_SECRET!) as typeof decoded;
+  } catch (err) {
+    res.status(401).json({ message: "Invalid or expired token" });
+    return;
+  }
+
+  try {
+    const roles = await getCurrentRoles(decoded.userId);
+
+    if (!roles) {
+      res.status(401).json({ message: "Invalid or expired token" });
+      return;
+    }
 
     req.user = {
       userId: decoded.userId,
-      roles: decoded.roles,
+      roles,
       mentorProfileId: decoded.mentorProfileId,
       email: decoded.email,
       phoneNumber: decoded.phoneNumber,
@@ -1505,7 +1548,6 @@ export const authenticate = (
 
     next();
   } catch (err) {
-    res.status(401).json({ message: "Invalid or expired token" });
-    return;
+    next(err);
   }
 };

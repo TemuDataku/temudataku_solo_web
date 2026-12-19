@@ -356,3 +356,13 @@ export const getAdminWithdrawals = async ({
     },
   };
 };
+
+// Dipakai untuk menandai rekening yang sama dipakai akun lain
+export const countOtherUsersWithAccount = (
+  userId: string,
+  providerName: string,
+  accountNumber: string
+) =>
+  prisma.withdrawalMethod.count({
+    where: { providerName, accountNumber, userId: { not: userId } },
+  });
