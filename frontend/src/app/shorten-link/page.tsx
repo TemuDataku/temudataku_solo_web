@@ -9,6 +9,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Eye, EyeOff, Mail, Lock } from "lucide-react";
 import axios from "axios";
+import { Turnstile } from "@marsidev/react-turnstile";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 
@@ -23,6 +24,9 @@ export default function ShortlinkLoginPage() {
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [focusField, setFocusField] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [captchaRequired, setCaptchaRequired] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaKey, setCaptchaKey] = useState(0);
 
   const router = useRouter();
 
@@ -34,7 +38,10 @@ export default function ShortlinkLoginPage() {
       const res = await axios.post(
         `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/auth/login`,
         data,
-        { withCredentials: true }
+        {
+          withCredentials: true,
+          headers: { "x-captcha-token": captchaToken },
+        }
       );
 
       const user = res.data.user;
@@ -43,6 +50,11 @@ export default function ShortlinkLoginPage() {
       toast.success("Login berhasil");
       router.push("/shorten-link/main"); // lempar ke halaman utama shortlink
     } catch (err: any) {
+      // Token CAPTCHA hanya sekali pakai
+      if (err.response?.data?.captchaRequired) setCaptchaRequired(true);
+      setCaptchaToken("");
+      setCaptchaKey((k) => k + 1);
+
       let msg =
         err.response?.data?.message ||
         "Terjadi kesalahan saat login. Coba lagi.";
@@ -189,11 +201,20 @@ export default function ShortlinkLoginPage() {
                 </Link>
               </div>
 
+              {captchaRequired && (
+                <Turnstile
+                  key={captchaKey}
+                  siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY!}
+                  onSuccess={setCaptchaToken}
+                  onExpire={() => setCaptchaToken("")}
+                />
+              )}
+
               {/* Submit */}
               <Button
                 type="submit"
                 className="w-full h-12 bg-emerald-600 text-white hover:bg-emerald-700"
-                disabled={!isValid || loading}
+                disabled={!isValid || loading || (captchaRequired && !captchaToken)}
               >
                 {loading ? "Memproses..." : "Masuk"}
               </Button>
